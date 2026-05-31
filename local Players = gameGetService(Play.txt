@@ -1,0 +1,249 @@
+local Players = game:GetService("Players")
+local StarterGui = game:GetService("StarterGui")
+local UserInputService = game:GetService("UserInputService")
+local RunService = game:GetService("RunService")
+local Workspace = game:GetService("Workspace")
+
+local player = Players.LocalPlayer
+local camera = workspace.CurrentCamera
+
+local freecamEnabled = false
+local speed = 0.5
+
+local yaw = 0
+local pitch = 0
+local rotating = false
+local sensitivity = 0.2
+
+local connection
+local block = nil
+local blockInWorld = false
+local originalCameraCFrame = nil
+
+local BLOCK_DISTANCE = 10 -- Distance from camera to place the block
+
+pcall(function()
+	StarterGui:SetCore("SendNotification", {
+		Title = "Successfully Loaded",
+		Text = "Press F to enable script | G to teleport to block | Backspace to reset block",
+		Duration = 5
+	})
+end)
+
+local function updateBlockPosition()
+	if block and freecamEnabled and not blockInWorld then
+		local mouse = player:GetMouse()
+		-- Get the mouse position on screen (0-1 normalized)
+		local mouseLocation = UserInputService:GetMouseLocation()
+		local viewportSize = camera.ViewportSize
+		
+		-- Convert screen position to a ray from camera
+		local screenPoint = Vector2.new(mouseLocation.X, mouseLocation.Y)
+		local unitRay = camera:ScreenPointToRay(screenPoint.X, screenPoint.Y)
+		
+		-- Place block at a fixed distance from camera along the ray direction
+		local blockPosition = unitRay.Origin + (unitRay.Direction * BLOCK_DISTANCE)
+		block.Position = blockPosition
+	end
+end
+
+local function createBlock()
+	if block then
+		block:Destroy()
+		block = nil
+	end
+	
+	blockInWorld = false
+	
+	local newBlock = Instance.new("Part")
+	newBlock.Size = Vector3.new(1, 1, 1)
+	newBlock.Anchored = true
+	newBlock.CanCollide = false
+	newBlock.Transparency = 0.5
+	newBlock.Material = Enum.Material.Plastic
+	newBlock.Color = Color3.fromRGB(255, 255, 255)
+	newBlock.Parent = Workspace
+	
+	block = newBlock
+	blockInWorld = false
+	
+	if freecamEnabled then
+		updateBlockPosition()
+	end
+end
+
+local function deleteBlock()
+	if block then
+		block:Destroy()
+		block = nil
+		blockInWorld = false
+	end
+	createBlock()
+end
+
+local function solidifyBlock()
+	if block and not blockInWorld then
+		block.Transparency = 0
+		block.Material = Enum.Material.Glass
+		block.Color = Color3.fromRGB(200, 200, 255)
+		blockInWorld = true
+	end
+end
+
+local function teleportToBlock()
+	if block and blockInWorld then
+		local character = player.Character
+		if character and character:FindFirstChild("HumanoidRootPart") then
+			local humanoidRootPart = character.HumanoidRootPart
+			humanoidRootPart.CFrame = CFrame.new(block.Position + Vector3.new(0, 2, 0))
+			pcall(function()
+				StarterGui:SetCore("SendNotification", {
+					Title = "Teleported",
+					Text = "You have been teleported to the block!",
+					Duration = 2
+				})
+			end)
+		end
+	end
+end
+
+local function enableFreecam()
+	if not freecamEnabled then
+		originalCameraCFrame = camera.CFrame
+	end
+	
+	freecamEnabled = true
+	camera.CameraType = Enum.CameraType.Scriptable
+	
+	if not block then
+		createBlock()
+	end
+
+	local _, y, _ = camera.CFrame:ToOrientation()
+	yaw = math.deg(y)
+	pitch = 0
+
+	connection = RunService.RenderStepped:Connect(function()
+		if rotating then
+			local delta = UserInputService:GetMouseDelta()
+
+			yaw -= delta.X * sensitivity
+			pitch = math.clamp(pitch - delta.Y * sensitivity, -89, 89)
+		end
+
+		local rotation =
+			CFrame.Angles(0, math.rad(yaw), 0) *
+			CFrame.Angles(math.rad(pitch), 0, 0)
+
+		local moveDir = Vector3.zero
+
+		if UserInputService:IsKeyDown(Enum.KeyCode.W) then
+			moveDir += rotation.LookVector
+		end
+		if UserInputService:IsKeyDown(Enum.KeyCode.S) then
+			moveDir -= rotation.LookVector
+		end
+		if UserInputService:IsKeyDown(Enum.KeyCode.A) then
+			moveDir -= rotation.RightVector
+		end
+		if UserInputService:IsKeyDown(Enum.KeyCode.D) then
+			moveDir += rotation.RightVector
+		end
+		if UserInputService:IsKeyDown(Enum.KeyCode.Space) then
+			moveDir += Vector3.new(0, 1, 0)
+		end
+		if UserInputService:IsKeyDown(Enum.KeyCode.LeftControl) then
+			moveDir -= Vector3.new(0, 1, 0)
+		end
+
+		local position = camera.CFrame.Position
+
+		if moveDir.Magnitude > 0 then
+			position += moveDir.Unit * speed
+		end
+
+		camera.CFrame = CFrame.new(position) * rotation
+	end)
+end
+
+local function disableFreecam()
+	freecamEnabled = false
+	rotating = false
+
+	if connection then
+		connection:Disconnect()
+		connection = nil
+	end
+
+	UserInputService.MouseBehavior = Enum.MouseBehavior.Default
+	
+	if originalCameraCFrame then
+		camera.CFrame = originalCameraCFrame
+		camera.CameraType = Enum.CameraType.Custom
+	else
+		camera.CameraType = Enum.CameraType.Custom
+	end
+
+	if player.Character then
+		local humanoid = player.Character:FindFirstChild("Humanoid")
+		if humanoid then
+			humanoid.AutoRotate = true
+		end
+	end
+end
+
+-- Update block position on every render frame based on camera ray
+RunService.RenderStepped:Connect(function()
+	if freecamEnabled and block and not blockInWorld then
+		local mouseLocation = UserInputService:GetMouseLocation()
+		local viewportSize = camera.ViewportSize
+		
+		-- Only update if mouse is within screen bounds
+		if mouseLocation.X >= 0 and mouseLocation.X <= viewportSize.X and 
+		   mouseLocation.Y >= 0 and mouseLocation.Y <= viewportSize.Y then
+			local unitRay = camera:ScreenPointToRay(mouseLocation.X, mouseLocation.Y)
+			local blockPosition = unitRay.Origin + (unitRay.Direction * BLOCK_DISTANCE)
+			block.Position = blockPosition
+		end
+	end
+end)
+
+UserInputService.InputBegan:Connect(function(input, gameProcessed)
+	if gameProcessed then
+		return
+	end
+
+	if input.UserInputType == Enum.UserInputType.MouseButton2 and freecamEnabled then
+		rotating = true
+		UserInputService.MouseBehavior = Enum.MouseBehavior.LockCurrentPosition
+	end
+	
+	if input.UserInputType == Enum.UserInputType.MouseButton1 and freecamEnabled then
+		if not rotating then
+			solidifyBlock()
+		end
+	end
+	
+	if input.KeyCode == Enum.KeyCode.G then
+		teleportToBlock()
+	end
+
+	if input.KeyCode == Enum.KeyCode.F then
+		if freecamEnabled then
+			disableFreecam()
+		else
+			enableFreecam()
+		end
+	end
+	
+	if input.KeyCode == Enum.KeyCode.Backspace then
+		deleteBlock()
+	end
+end)
+
+UserInputService.InputEnded:Connect(function(input)
+	if input.UserInputType == Enum.UserInputType.MouseButton2 then
+		rotating = false
+		UserInputService.MouseBehavior = Enum.MouseBehavior.Default
+	end
+end)
